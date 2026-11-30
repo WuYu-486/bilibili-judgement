@@ -8,16 +8,27 @@ bilibiliJudgement-linux-*
 cookies.txt
 qr.png
 start.bat
+start-task.bat
 移动云服务器信息.md
 贴吧自动签到部署规划.md
 贴吧凭证更新指南.md
+贴吧签到经验加成优化方案.md
 run-log.txt
 run-*.log
+task_run.log
+test-run.log
+tieba-sign/
 tieba-sign/cookies
 notify.ini
 cacert.pem
 mail-task.log
 report-task.bat
+
+# 服务器/邮箱等敏感文档, 严禁提交
+华为云服务器信息.md
+邮箱推送功能信息.md
+*服务器信息*.md
+*邮箱推送*.md
 
 # 临时目录与工具产物
 tmp/

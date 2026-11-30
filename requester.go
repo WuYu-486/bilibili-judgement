@@ -154,7 +154,7 @@ func doRequest(method string, api string, param map[string]string, allowRelogin 
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 412 {
-		logger.Fatal("触发风控 (HTTP 412 请求被拦截), 程序停止")
+		fatal("触发风控 (HTTP 412 请求被拦截), 程序停止")
 	}
 	bytes, err := io.ReadAll(res.Body)
 	if err != nil {
@@ -169,7 +169,7 @@ func doRequest(method string, api string, param map[string]string, allowRelogin 
 	if rd.Code != 0 {
 		// 风控信号: 立即停止, 不重试不重登
 		if rd.Code == -412 || rd.Code == -352 {
-			logger.Fatal("触发风控 (code ", rd.Code, ": ", rd.Message, "), 程序停止")
+			fatal("触发风控 (code ", rd.Code, ": ", rd.Message, "), 程序停止")
 		}
 		// 凭证失效: 自动扫码重登并重试一次(仅非命令行参数模式)
 		if rd.Code == -101 && allowRelogin && relogin() {
@@ -180,9 +180,13 @@ func doRequest(method string, api string, param map[string]string, allowRelogin 
 	return rd, nil
 }
 
-// relogin 重新扫码登录, 成功后更新全局凭证并保存; 命令行参数模式不自动重登
+// relogin 重新扫码登录, 成功后更新全局凭证并保存; 命令行参数/无头模式不自动重登
 func relogin() bool {
 	if len(os.Args) >= 3 {
+		return false
+	}
+	if os.Getenv("JURY_HEADLESS") == "1" {
+		logger.Warn("无头模式下无法扫码重登, 请在本地刷新 cookies.txt")
 		return false
 	}
 	logger.Warn("凭证已失效, 自动重新扫码登录...")

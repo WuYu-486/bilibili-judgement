@@ -4,6 +4,7 @@ import (
 	"github.com/withmandala/go-log"
 	"math/rand"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,29 +29,31 @@ func main() {
 	logger.Info("Version	", Version, "	Running...")
 	split()
 	// 凭证获取优先级: 命令行参数 > 本地 cookies.txt > 扫码登录
+	// 无头模式(服务器定时任务)禁止扫码, 凭证缺失直接报错退出
+	headless := os.Getenv("JURY_HEADLESS") == "1"
 	if len(os.Args) >= 3 {
 		csrf = os.Args[1]
 		sessdata = os.Args[2]
 		logger.Info("使用命令行参数提供的凭证")
+	} else if c, s, err := loadCookies(); err == nil {
+		csrf, sessdata = c, s
+		logger.Info("已从 ", cookieFile, " 载入凭证")
+	} else if headless {
+		fatal("无头模式下 ", cookieFile, " 不可用(请在本地扫码登录后上传 cookies.txt): ", err.Error())
 	} else {
-		if c, s, err := loadCookies(); err == nil {
-			csrf, sessdata = c, s
-			logger.Info("已从 ", cookieFile, " 载入凭证")
-		} else {
-			c, s, err := qrLogin()
-			if err != nil {
-				logger.Fatal("扫码登录失败: ", err.Error())
-			}
-			csrf, sessdata = c, s
-			saveCookies(csrf, sessdata)
-			logger.Info("登录成功, 凭证已保存到 ", cookieFile, ", 下次启动免扫码")
+		c, s, err := qrLogin()
+		if err != nil {
+			fatal("扫码登录失败: ", err.Error())
 		}
+		csrf, sessdata = c, s
+		saveCookies(csrf, sessdata)
+		logger.Info("登录成功, 凭证已保存到 ", cookieFile, ", 下次启动免扫码")
 	}
 	split()
 	fetchBuvid()
 	juryInfo, err := getJuryInfo()
 	if err != nil {
-		logger.Fatal("failed to fetch jury info:", err.Error())
+		fatal("failed to fetch jury info:", err.Error())
 	}
 	logger.Info("Account Info")
 	split()
@@ -60,22 +63,31 @@ func main() {
 	logger.Info("TermEnd:	", time.Unix(int64(juryInfo.TermEnd), 0).Format("2006-01-02 15:04:05"))
 	split()
 	if juryInfo.Status != 1 {
-		logger.Fatal("you are not in jury.")
+		fatal("you are not in jury.")
 	}
 	// 连续因意见不足而跳过的案件数, 用于深夜无活时的退避
 	skipCount := 0
 	// 跟投所需的最少意见数; 原版为 10, 凌晨新案意见稀少根本凑不齐, 降为 8
 	const minVotes = 8
-	for {
+	// 本次运行目标案数(默认随机 20~30), 完成即正常退出
+	casesMin := envInt("JURY_CASES_MIN", 20)
+	casesMax := envInt("JURY_CASES_MAX", 30)
+	if casesMax < casesMin {
+		casesMax = casesMin
+	}
+	quota := casesMin + rng.Intn(casesMax-casesMin+1)
+	logger.Infof("本次运行目标: %d 个案件", quota)
+	voted := 0
+	for voted < quota {
 		logger.Info("fetching next case...")
 		split()
 		caseID, err := getNext()
 		if err != nil {
-			logger.Fatal("failed to fetch next case:", err.Error())
+			fatal("failed to fetch next case:", err.Error())
 		}
 		caseInfo, err := getCaseInfo(caseID)
 		if err != nil {
-			logger.Fatal("failed to fetch case info:", err.Error())
+			fatal("failed to fetch case info:", err.Error())
 		}
 		voteItem := buildVoteItem(caseInfo)
 
@@ -99,12 +111,12 @@ func main() {
 				}
 				caseID, err = getNext()
 				if err != nil {
-					logger.Fatal("failed to fetch next case:", err.Error())
+					fatal("failed to fetch next case:", err.Error())
 				}
 				// 换案后必须同步刷新 caseInfo 和 voteItem, 否则会用旧案件的投票选项
 				caseInfo, err = getCaseInfo(caseID)
 				if err != nil {
-					logger.Fatal("failed to fetch case info:", err.Error())
+					fatal("failed to fetch case info:", err.Error())
 				}
 				voteItem = buildVoteItem(caseInfo)
 				split()
@@ -181,7 +193,7 @@ func main() {
 		logger.Info("claiming case...")
 		_, err = postVote(caseID, 0, "")
 		if err != nil {
-			logger.Fatal("failed to claim case:", err.Error())
+			fatal("failed to claim case:", err.Error())
 		}
 		// 投票冷却取官方 vote_cd 与随机值中的较大者
 		d := randomDelay()
@@ -193,19 +205,31 @@ func main() {
 		logger.Info("voting ...")
 		_, err = postVote(caseID, maxKey, content)
 		if err != nil {
-			logger.Fatal("failed to vote:", err.Error())
+			fatal("failed to vote:", err.Error())
 		}
 		d = randomDelay()
 		logger.Infof("vote succeeded. sleeping for %v to next round...", d)
 		split()
 		time.Sleep(d)
-		// 成功投出一案, 重置连续跳过计数
+		// 成功投出一案, 重置连续跳过计数并计入进度
 		skipCount = 0
+		voted++
+		logger.Infof("进度: %d/%d", voted, quota)
 	}
+	logger.Infof("目标 %d 案已完成, 正常退出", quota)
 }
 
 func split() {
 	logger.Info(strings.Repeat("-", 50))
+}
+
+// envInt 读取正整数环境变量, 缺失或非法时返回默认值
+func envInt(key string, def int) int {
+	v, err := strconv.Atoi(os.Getenv(key))
+	if err != nil || v <= 0 {
+		return def
+	}
+	return v
 }
 
 func buildVoteItem(info caseInfo) map[int]string {
