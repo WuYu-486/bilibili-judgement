@@ -167,6 +167,11 @@ func doRequest(method string, api string, param map[string]string, allowRelogin 
 		return ResData{}, err
 	}
 	if rd.Code != 0 {
+		// B站每日案件上限: 正常结束, 退出码 0 且不发邮件
+		if rd.Code == 25014 {
+			logger.Info("B站提示每日案件数已达上限, 本次运行正常结束")
+			os.Exit(0)
+		}
 		// 风控信号: 立即停止, 不重试不重登
 		if rd.Code == -412 || rd.Code == -352 {
 			fatal("触发风控 (code ", rd.Code, ": ", rd.Message, "), 程序停止")
